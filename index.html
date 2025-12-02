@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>猫咪消失了 - 木纹特别版</title>
+    <style>
+        /* =========================================
+           CSS 变量定义 - 调色板管理
+           参考资料:  - 暖色木纹色系
+           ========================================= */
+        :root {
+            --wood-dark: #3e2723;   /* 深褐色 - 边框/阴影 */
+            --wood-mid: #5d4037;    /* 中褐色 - 容器背景 */
+            --wood-light: #8d6e63;  /* 浅褐色 - 纹理亮部 */
+            --wood-grain: rgba(0, 0, 0, 0.15); /* 纹理暗部 */
+            --gold-accent: #ffecb3; /* 金色 - 文字高光 */
+            --shadow-depth: 4px 4px 10px rgba(0,0,0,0.6);
+        }
+
+        body {
+            font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #2c1e18;
+            /* 背景放射状渐变，模拟桌面的光照聚焦 */
+            background-image: radial-gradient(circle at 50% 40%, #4e342e 0%, #1a120e 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden; /* 防止手机端滚动 */
+            user-select: none; /* 禁止选中文本 */
+        }
+
+        /* =========================================
+           游戏主容器 - 程序化木纹生成 [1, 6]
+           ========================================= */
+        #game-container {
+            position: relative;
+            background-color: var(--wood-mid);
+            /* 多层渐变叠加生成木纹 */
+            background-image: 
+                /* 噪点纹理层 (利用重复线性渐变模拟木纤维) */
+                repeating-linear-gradient(45deg, transparent, transparent 10px, var(--wood-grain) 10px, var(--wood-grain) 12px),
+                /* 垂直光泽层 */
+                linear-gradient(to bottom, rgba(255,255,255,0.05), rgba(0,0,0,0.1));
+            
+            border: 10px solid var(--wood-dark);
+            border-radius: 20px; /* 圆角 [13] */
+            box-shadow: 
+                inset 0 0 30px rgba(0,0,0,0.8), /* 内阴影增加立体感 */
+                0 20px 50px rgba(0,0,0,0.9);    /* 外投影使物体悬浮 */
+            
+            padding: 25px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: fit-content;
+        }
+
+        /* 装饰性螺丝钉 - 增加拟物感 */
+       .screw {
+            position: absolute;
+            width: 12px;
+            height: 12px;
+            background: radial-gradient(circle, #bcaaa4, #5d4037);
+            border-radius: 50%;
+            box-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+            z-index: 5;
+        }
+       .screw.tl { top: 8px; left: 8px; }
+       .screw.tr { top: 8px; right: 8px; }
+       .screw.bl { bottom: 8px; left: 8px; }
+       .screw.br { bottom: 8px; right: 8px; }
+
+        /* =========================================
+           头部信息栏 - 计分与时间
+           ========================================= */
+        header {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 20px;
+            background: rgba(0,0,0,0.3); /* 半透明黑底 */
+            padding: 10px 20px;
+            box-sizing: border-box;
+            border-radius: 12px;
+            border: 2px solid var(--wood-dark);
+            box-shadow: inset 0 2px 5px rgba(0,0,0,0.5);
+        }
+
+       .stat-box {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            color: var(--gold-accent);
+            text-shadow: 1px 1px 0px #000;
+        }
+
+       .stat-label { font-size: 0.85rem; letter-spacing: 1px; opacity: 0.8; }
+       .stat-value { font-size: 1.8rem; font-weight: bold; font-family: monospace; }
+
+        /* =========================================
+           游戏棋盘 - DOM Grid 容器
+           ========================================= */
+        #grid-board {
+            position: relative;
+            /* 8列 * 50px + 边距等，这里由JS动态计算或定死 */
+            width: 400px;  
+            height: 400px;
+            background-color: rgba(0, 0, 0, 0.4); /* 深色凹槽底 */
+            border-radius: 8px;
+            box-shadow: inset 0 0 15px rgba(0,0,0,1); /* 深度感内阴影 */
+            overflow: hidden; /* 关键：裁剪掉掉出边界的方块 */
+            cursor: pointer;
+            touch-action: none; /* 优化移动端触摸 */
+        }
+
+        /* =========================================
+           图块 (Tile) 样式 - 核心交互元素
+           ========================================= */
+       .tile {
+            position: absolute;
+            width: 50px; /* 对应 JS CONFIG.tileSize */
+            height: 50px;
+            /* Flex 布局居中内容 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 32px; /* Emoji 大小 */
+            
+            /* 关键动画属性 [10, 14] */
+            transition: 
+                transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), /* 缩放/选中弹跳 */
+                top 0.4s cubic-bezier(0.5, 0, 0.5, 1), /* 下落重力感 */
+                left 0.2s ease-in-out, /* 交换平滑移动 */
+                opacity 0.2s;
+            
+            z-index: 10;
+            will-change: top, left, transform; /* 性能优化：提示浏览器提升层级 */
+        }
+
+        /* 图片模式下的样式 */
+       .tile img {
+            width: 90%;
+            height: 90%;
+            object-fit: contain;
+            filter: drop-shadow(2px 2px 2px rgba(0,0,0,0.5));
+            pointer-events: none; /* 点击穿透，确保点到 div */
+        }
+
+        /* 选中状态 */
+       .tile.selected {
+            background-color: rgba(255, 255, 255, 0.2);
+            border-radius: 12px;
+            transform: scale(1.15); /* 放大凸起 */
+            z-index: 100;
+            box-shadow: 0 0 15px var(--gold-accent);
+        }
+
+        /* 匹配消除动画 */
+       .tile.matched {
+            transform: scale(0) rotate(180deg);
+            opacity: 0;
+        }
+
+        /* =========================================
+           游戏结束浮层
+           ========================================= */
+        #game-over-modal {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9);
+            display: none; /* 默认隐藏 */
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 200;
+            border-radius: 18px;
+            color: white;
+            animation: fadeIn 0.5s;
+        }
+
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+        #game-over-modal h2 { font-size: 3rem; margin: 0; color: var(--gold-accent); }
+        #game-over-modal p { font-size: 1.5rem; margin: 10px 0 30px 0; }
+
+        button.btn-restart {
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #3e2723;
+            background: linear-gradient(to bottom, #ffecb3, #ffca28);
+            border: 4px solid #3e2723;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 6px 0 #3e2723, 0 15px 20px rgba(0,0,0,0.4);
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+        button.btn-restart:active {
+            transform: translateY(6px);
+            box-shadow: 0 0 0 #3e2723; /* 按压效果 */
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div class="screw tl"></div><div class="screw tr"></div>
+        <div class="screw bl"></div><div class="screw br"></div>
+
+        <header>
+            <div class="stat-box">
+                <span class="stat-label">倒计时</span>
+                <span class="stat-value" id="timer">60</span>
+            </div>
+            <div class="stat-box">
+                <span class="stat-label">总得分</span>
+                <span class="stat-value" id="score">0</span>
+            </div>
+        </header>
+
+        <div id="grid-board"></div>
+
+        <div id="game-over-modal">
+            <h2>游戏结束!</h2>
+            <p>最终得分: <span id="final-score">0</span></p>
+            <button class="btn-restart" onclick="gameEngine.restart()">再玩一次</button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * =========================================
+         * 第一部分：配置与资产定义 (Configuration)
+         * =========================================
+         * 这是一个"开箱即用"的配置中心。
+         */
+        const CONFIG = {
+            // 核心参数
+            rows: 8,
+            cols: 8,
+            tileSize: 50, // 像素，需与CSS.tile 宽高一致
+            types: 5,     // 图块种类数量（5只猫咪）
+            duration: 90, // 游戏时长（秒）
+            baseScore: 10,// 基础消除分
+
+            // 资产管理系统 [核心需求解决]
+            assets: {
+                // 模式开关: 'emoji' (默认, 最安全) 或 'image' (需配置本地路径)
+                // 即使设置为 'image'，如果图片加载失败，也会自动回退到 'emoji'。
+                mode: 'image', 
+                
+                // 映射表：定义每种 ID 对应的 Emoji 和 图片路径
+                // 5只猫咪图标配置
+                data: {
+                    0: { emoji: '🍓🐱', src: 'assets/cat_strawberry.png', name: '草莓猫' },
+                    1: { emoji: '🔮🐱', src: 'assets/cat_crystal.png', name: '水晶猫' },
+                    2: { emoji: '🍊🐱', src: 'assets/cat_orange.png', name: '橘子猫' },
+                    3: { emoji: '🍀🐱', src: 'assets/cat_clover.png', name: '四叶草猫' },
+                    4: { emoji: '💧🐱', src: 'assets/cat_water.png', name: '水滴猫' }
+                }
+            },
+
+            // 音效配置
+            sounds: {
+                enabled: true, // 音效开关
+                // 猫叫声文件路径（可选：如果文件存在会优先使用，否则使用合成的"喵喵"声）
+                // 可以准备多个不同的猫叫声，随机播放
+                meowSounds: [
+                    'assets/sounds/meow1.mp3',
+                    'assets/sounds/meow2.mp3',
+                    'assets/sounds/meow3.mp3'
+                ],
+                volume: 0.5 // 音量 (0.0 - 1.0)，已优化为更舒适的音量
+            }
+        };
+
+        /**
+         * =========================================
+         * 第二部分：游戏引擎逻辑 (Game Engine Class)
+         * =========================================
+         * 封装了状态机、算法与 DOM 操作。
+         */
+        class Match3Engine {
+            constructor() {
+                this.grid = [];     // 逻辑网格 (存储 ID)
+                this.domGrid = [];  // 视觉网格 (存储 DOM 元素引用)
+                this.score = 0;
+                this.timeLeft = CONFIG.duration;
+                this.timerId = null;
+                
+                // 状态机标志位
+                this.selected = null; // 当前选中的坐标 {r, c}
+                this.isLocked = false; // 锁，防止动画期间的输入
+                
+                // DOM 引用
+                this.boardEl = document.getElementById('grid-board');
+                this.scoreEl = document.getElementById('score');
+                this.timerEl = document.getElementById('timer');
+                this.modalEl = document.getElementById('game-over-modal');
+                this.finalScoreEl = document.getElementById('final-score');
+
+                // 音效系统初始化
+                this.audioContext = null;
+                this.soundCache = {}; // 音频缓存
+                this.audioTested = false; // 标记是否已测试过音频
+                this.initAudio();
+
+                // 初始化
+                this.initBoardStyle();
+                this.start();
+            }
+
+            // 初始化音频系统
+            initAudio() {
+                if (!CONFIG.sounds.enabled) return;
+                // 不在这里创建AudioContext，等用户交互后再创建
+            }
+
+            // 播放猫叫声（消除时使用，两声"喵喵"）
+            playMeowSound() {
+                if (!CONFIG.sounds.enabled) return;
+                
+                // 确保音频上下文已激活
+                this.ensureAudioContext();
+                
+                // 直接使用 Web Audio API 生成两声"喵喵"（更可靠）
+                this.playSyntheticMeow();
+            }
+
+            // 播放点击音效（单声"喵"）
+            playClickMeow() {
+                if (!CONFIG.sounds.enabled) return;
+                
+                // 确保音频上下文已激活
+                this.ensureAudioContext();
+                
+                // 直接尝试播放，如果音频上下文还没准备好，会在playSingleMeow中处理
+                this.playSingleMeow();
+            }
+
+            // 播放音频文件
+            playSoundFile() {
+                // 随机选择一个猫叫声
+                const sounds = CONFIG.sounds.meowSounds;
+                const randomSound = sounds[Math.floor(Math.random() * sounds.length)];
+                
+                // 检查缓存
+                if (this.soundCache[randomSound]) {
+                    const audio = this.soundCache[randomSound].cloneNode();
+                    audio.volume = CONFIG.sounds.volume;
+                    const playPromise = audio.play();
+                    if (playPromise !== undefined) {
+                        playPromise.catch(e => {
+                            // 如果播放失败（可能是用户未交互），使用合成音效
+                            this.playSyntheticMeow();
+                        });
+                    }
+                } else {
+                    // 加载并缓存音频
+                    const audio = new Audio(randomSound);
+                    audio.volume = CONFIG.sounds.volume;
+                    
+                    // 设置超时，如果加载时间过长，使用合成音效
+                    const timeout = setTimeout(() => {
+                        this.playSyntheticMeow();
+                    }, 100);
+                    
+                    audio.onerror = () => {
+                        clearTimeout(timeout);
+                        // 如果文件不存在，使用合成音效
+                        this.playSyntheticMeow();
+                    };
+                    
+                    audio.oncanplaythrough = () => {
+                        clearTimeout(timeout);
+                        this.soundCache[randomSound] = audio;
+                        const playPromise = audio.play();
+                        if (playPromise !== undefined) {
+                            playPromise.catch(e => {
+                                this.playSyntheticMeow();
+                            });
+                        }
+                    };
+                    
+                    audio.load();
+                }
+            }
+
+            // 使用 Web Audio API 合成真实的"喵喵"猫叫声（消除时使用）
+            playSyntheticMeow() {
+                // 如果没有音频上下文，尝试创建
+                if (!this.audioContext) {
+                    this.ensureAudioContext();
+                }
+                
+                // 如果音频上下文被暂停，尝试恢复
+                if (this.audioContext && this.audioContext.state === 'suspended') {
+                    this.audioContext.resume().then(() => {
+                        // 恢复后再次尝试播放
+                        this.playSyntheticMeow();
+                    }).catch(() => {});
+                    return;
+                }
+
+                if (!this.audioContext || this.audioContext.state !== 'running') {
+                    return; // 如果音频上下文未准备好，直接返回
+                }
+
+                try {
+                    const ctx = this.audioContext;
+                    const now = ctx.currentTime;
+                    const masterGain = ctx.createGain();
+                    masterGain.connect(ctx.destination);
+                    masterGain.gain.value = CONFIG.sounds.volume * 0.4;
+
+                    // 创建两声"喵喵"的效果
+                    // 第一声"喵"
+                    this.createMeowTone(ctx, masterGain, now, 450, 0.15);
+                    // 第二声"喵"（稍微延迟，音调略低）
+                    this.createMeowTone(ctx, masterGain, now + 0.2, 380, 0.15);
+                } catch (e) {
+                    console.warn('播放消除音效失败:', e);
+                }
+            }
+
+            // 播放单声短促的"喵"（点击时使用）
+            playSingleMeow() {
+                // 如果没有音频上下文，尝试创建
+                if (!this.audioContext) {
+                    this.ensureAudioContext();
+                }
+                
+                // 如果音频上下文被暂停，尝试恢复
+                if (this.audioContext && this.audioContext.state === 'suspended') {
+                    this.audioContext.resume().then(() => {
+                        // 恢复后再次尝试播放
+                        this.playSingleMeow();
+                    }).catch(() => {});
+                    return;
+                }
+
+                if (!this.audioContext || this.audioContext.state !== 'running') {
+                    return; // 如果音频上下文未准备好，直接返回
+                }
+
+                try {
+                    const ctx = this.audioContext;
+                    const now = ctx.currentTime;
+                    const masterGain = ctx.createGain();
+                    masterGain.connect(ctx.destination);
+                    masterGain.gain.value = CONFIG.sounds.volume * 0.3; // 点击音效稍小一些
+
+                    // 创建单声短促的"喵"
+                    this.createMeowTone(ctx, masterGain, now, 480, 0.1); // 音调稍高，时间更短
+                } catch (e) {
+                    console.warn('播放点击音效失败:', e);
+                }
+            }
+
+            // 创建单个"喵"声的辅助函数
+            createMeowTone(ctx, masterGain, startTime, baseFreq, duration) {
+                // 主音调（基频）
+                const osc1 = ctx.createOscillator();
+                const gain1 = ctx.createGain();
+                osc1.connect(gain1);
+                gain1.connect(masterGain);
+
+                // 添加谐波让声音更丰富（模拟猫叫的复杂音色）
+                const osc2 = ctx.createOscillator();
+                const gain2 = ctx.createGain();
+                osc2.frequency.value = baseFreq * 2; // 二次谐波
+                gain2.gain.value = 0.15; // 较小的音量
+                osc2.connect(gain2);
+                gain2.connect(masterGain);
+
+                // 主音调频率变化：从高到低，模拟真实的猫叫
+                osc1.frequency.setValueAtTime(baseFreq * 1.4, startTime);
+                osc1.frequency.exponentialRampToValueAtTime(baseFreq * 1.1, startTime + duration * 0.3);
+                osc1.frequency.exponentialRampToValueAtTime(baseFreq * 0.85, startTime + duration * 0.7);
+                osc1.frequency.exponentialRampToValueAtTime(baseFreq * 0.7, startTime + duration);
+
+                // 音量包络：快速起音，然后缓慢衰减
+                gain1.gain.setValueAtTime(0, startTime);
+                gain1.gain.linearRampToValueAtTime(1, startTime + duration * 0.1); // 快速起音
+                gain1.gain.exponentialRampToValueAtTime(0.6, startTime + duration * 0.5);
+                // 注意：exponentialRampToValueAtTime 不能达到 0，所以最后用 linearRampToValueAtTime
+                gain1.gain.linearRampToValueAtTime(0.001, startTime + duration * 0.9);
+                gain1.gain.linearRampToValueAtTime(0, startTime + duration);
+
+                // 使用正弦波，听起来更自然
+                osc1.type = 'sine';
+                osc2.type = 'sine';
+
+                osc1.start(startTime);
+                osc1.stop(startTime + duration);
+                osc2.start(startTime);
+                osc2.stop(startTime + duration);
+            }
+
+            // 动态设置棋盘大小，确保 CSS 与 JS 配置一致
+            initBoardStyle() {
+                this.boardEl.style.width = `${CONFIG.cols * CONFIG.tileSize}px`;
+                this.boardEl.style.height = `${CONFIG.rows * CONFIG.tileSize}px`;
+                // 事件委托：只在容器上绑定一个监听器
+                this.boardEl.addEventListener('click', (e) => {
+                    // 确保音频上下文已激活（处理浏览器自动播放限制）
+                    // 在用户第一次点击时强制激活音频并测试
+                    if (!this.audioTested) {
+                        this.ensureAudioContext();
+                        // 测试播放一个短音效，确保音频系统工作
+                        setTimeout(() => {
+                            if (this.audioContext && this.audioContext.state === 'running') {
+                                this.playSingleMeow();
+                                this.audioTested = true;
+                            }
+                        }, 50);
+                    } else if (!this.audioContext || this.audioContext.state === 'suspended') {
+                        this.ensureAudioContext();
+                    }
+                    this.handleInput(e);
+                });
+                
+                // 也监听整个页面的点击，确保音频能激活
+                document.addEventListener('click', () => {
+                    if (!this.audioContext || this.audioContext.state === 'suspended') {
+                        this.ensureAudioContext();
+                    }
+                }, { once: true }); // 只监听一次
+            }
+
+            // 确保音频上下文已激活（处理浏览器自动播放策略）
+            ensureAudioContext() {
+                if (!CONFIG.sounds.enabled) return false;
+                
+                if (!this.audioContext) {
+                    try {
+                        this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    } catch (e) {
+                        console.warn('无法创建音频上下文:', e);
+                        return false;
+                    }
+                }
+                
+                // 如果音频上下文被暂停，尝试恢复
+                if (this.audioContext.state === 'suspended') {
+                    // 同步尝试恢复（在某些浏览器中可能有效）
+                    try {
+                        this.audioContext.resume();
+                    } catch (e) {
+                        // 如果同步失败，尝试异步
+                        this.audioContext.resume().then(() => {
+                            console.log('音频上下文已激活');
+                        }).catch(err => {
+                            console.warn('无法恢复音频上下文:', err);
+                        });
+                    }
+                }
+                
+                // 返回当前状态
+                return this.audioContext && this.audioContext.state === 'running';
+            }
+
+            start() {
+                this.score = 0;
+                this.timeLeft = CONFIG.duration;
+                this.isLocked = true;
+                this.updateUI();
+                this.modalEl.style.display = 'none';
+                
+                this.createGrid();
+                this.fillInitialGrid();
+                
+                this.isLocked = false;
+                this.startTimer();
+            }
+
+            restart() {
+                clearInterval(this.timerId);
+                this.start();
+            }
+
+            // --- 网格初始化与填充 ---
+
+            createGrid() {
+                this.boardEl.innerHTML = '';
+                this.grid = [];
+                this.domGrid = [];
+                for(let r=0; r<CONFIG.rows; r++) {
+                    this.grid[r] = [];
+                    this.domGrid[r] = [];
+                    for(let c=0; c<CONFIG.cols; c++) {
+                        this.grid[r][c] = null;
+                        this.domGrid[r][c] = null;
+                    }
+                }
+            }
+
+            // 初始填充，保证开局没有三连消除
+            fillInitialGrid() {
+                for(let r=0; r<CONFIG.rows; r++) {
+                    for(let c=0; c<CONFIG.cols; c++) {
+                        let type;
+                        do {
+                            type = Math.floor(Math.random() * CONFIG.types);
+                        } while(
+                            (r >= 2 && this.grid[r-1][c] === type && this.grid[r-2][c] === type) ||
+                            (c >= 2 && this.grid[r][c-1] === type && this.grid[r][c-2] === type)
+                        );
+                        this.createTile(r, c, type);
+                    }
+                }
+            }
+
+            // 创建单个图块 DOM
+            createTile(r, c, type) {
+                const tile = document.createElement('div');
+                tile.className = 'tile';
+                tile.dataset.r = r;
+                tile.dataset.c = c;
+                
+                const assetData = CONFIG.assets.data[type];
+                
+                // 渲染策略：优先图片，失败则回退 Emoji
+                if (CONFIG.assets.mode === 'image') {
+                    const img = document.createElement('img');
+                    img.src = assetData.src;
+                    // 关键容错：图片加载失败时，显示 Emoji
+                    img.onerror = () => {
+                        img.style.display = 'none';
+                        tile.innerText = assetData.emoji; 
+                    };
+                    tile.appendChild(img);
+                } else {
+                    tile.innerText = assetData.emoji;
+                }
+
+                // 物理位置计算 [15]
+                tile.style.top = `${r * CONFIG.tileSize}px`;
+                tile.style.left = `${c * CONFIG.tileSize}px`;
+
+                this.boardEl.appendChild(tile);
+                this.grid[r][c] = type;
+                this.domGrid[r][c] = tile;
+            }
+
+            // --- 交互与逻辑核心 ---
+
+            handleInput(e) {
+                if (this.isLocked || this.timeLeft <= 0) return;
+
+                // 向上查找.tile 元素（处理点击到 img 或 emoji 的情况）
+                let target = e.target;
+                if (!target.classList.contains('tile')) {
+                    target = target.closest('.tile');
+                }
+                
+                if (!target) return; // 点击了空白处
+
+                const r = parseInt(target.dataset.r);
+                const c = parseInt(target.dataset.c);
+
+                this.handleTileClick(r, c);
+            }
+
+            handleTileClick(r, c) {
+                // 1. 未选中任何块 -> 选中当前
+                if (!this.selected) {
+                    this.selectTile(r, c);
+                    return;
+                }
+
+                const r0 = this.selected.r;
+                const c0 = this.selected.c;
+
+                // 2. 点击了已选中的块 -> 取消选中
+                if (r0 === r && c0 === c) {
+                    this.deselectTile();
+                    return;
+                }
+
+                // 3. 点击了相邻块 -> 尝试交换
+                if (Math.abs(r - r0) + Math.abs(c - c0) === 1) {
+                    this.attemptSwap(r0, c0, r, c);
+                } else {
+                    // 4. 点击了非相邻块 -> 切换选中
+                    this.deselectTile();
+                    this.selectTile(r, c);
+                }
+            }
+
+            selectTile(r, c) {
+                this.selected = {r, c};
+                if(this.domGrid[r][c]) this.domGrid[r][c].classList.add('selected');
+                // 播放点击音效
+                this.playClickMeow();
+            }
+
+            deselectTile() {
+                if (this.selected) {
+                    const {r, c} = this.selected;
+                    if(this.domGrid[r][c]) this.domGrid[r][c].classList.remove('selected');
+                    this.selected = null;
+                }
+            }
+
+            // --- 异步交换与消除流 (Async Logic Flow) ---
+            
+            async attemptSwap(r1, c1, r2, c2) {
+                this.isLocked = true; // 锁住输入
+                this.deselectTile();
+
+                // 1. 视觉交换
+                await this.animateSwap(r1, c1, r2, c2);
+                
+                // 2. 数据交换
+                this.swapData(r1, c1, r2, c2);
+
+                // 3. 检查匹配
+                const matches = this.findMatches();
+
+                if (matches.length > 0) {
+                    // 有效交换：执行消除逻辑
+                    await this.processMatches(matches);
+                } else {
+                    // 无效交换：回退
+                    this.swapData(r1, c1, r2, c2); // 数据换回
+                    await this.animateSwap(r1, c1, r2, c2); // 视觉换回
+                    this.isLocked = false; // 解锁
+                }
+            }
+
+            // 核心动画：利用 Promise 等待 CSS transition 结束
+            animateSwap(r1, c1, r2, c2) {
+                return new Promise(resolve => {
+                    const t1 = this.domGrid[r1][c1]; // 注意：此时 DOM 还没换位置，还是原位置的引用
+                    const t2 = this.domGrid[r2][c2];
+
+                    // 交换 top/left 属性
+                    t1.style.top = `${r2 * CONFIG.tileSize}px`;
+                    t1.style.left = `${c2 * CONFIG.tileSize}px`;
+                    t2.style.top = `${r1 * CONFIG.tileSize}px`;
+                    t2.style.left = `${c1 * CONFIG.tileSize}px`;
+
+                    // 等待 CSS transition 时间 (0.2s + 缓冲)
+                    setTimeout(resolve, 250); 
+                });
+            }
+
+            swapData(r1, c1, r2, c2) {
+                // 交换逻辑 Grid
+                [this.grid[r1][c1], this.grid[r2][c2]] = [this.grid[r2][c2], this.grid[r1][c1]];
+                
+                // 交换 DOM 引用
+                [this.domGrid[r1][c1], this.domGrid[r2][c2]] = [this.domGrid[r2][c2], this.domGrid[r1][c1]];
+
+                // 更新 DOM 上的 dataset 坐标，确保下次点击获取正确坐标
+                if(this.domGrid[r1][c1]) {
+                    this.domGrid[r1][c1].dataset.r = r1;
+                    this.domGrid[r1][c1].dataset.c = c1;
+                }
+                if(this.domGrid[r2][c2]) {
+                    this.domGrid[r2][c2].dataset.r = r2;
+                    this.domGrid[r2][c2].dataset.c = c2;
+                }
+            }
+
+            // 扫描算法：查找所有连续 3 个以上的块
+            findMatches() {
+                let matchedSet = new Set();
+
+                // 水平扫描
+                for (let r = 0; r < CONFIG.rows; r++) {
+                    for (let c = 0; c < CONFIG.cols - 2; c++) {
+                        let type = this.grid[r][c];
+                        if (type === null) continue;
+                        if (this.grid[r][c+1] === type && this.grid[r][c+2] === type) {
+                            matchedSet.add(`${r},${c}`);
+                            matchedSet.add(`${r},${c+1}`);
+                            matchedSet.add(`${r},${c+2}`);
+                        }
+                    }
+                }
+
+                // 垂直扫描
+                for (let c = 0; c < CONFIG.cols; c++) {
+                    for (let r = 0; r < CONFIG.rows - 2; r++) {
+                        let type = this.grid[r][c];
+                        if (type === null) continue;
+                        if (this.grid[r+1][c] === type && this.grid[r+2][c] === type) {
+                            matchedSet.add(`${r},${c}`);
+                            matchedSet.add(`${r+1},${c}`);
+                            matchedSet.add(`${r+2},${c}`);
+                        }
+                    }
+                }
+
+                // 将 Set 转为对象数组
+                return Array.from(matchedSet).map(str => {
+                    const [r, c] = str.split(',').map(Number);
+                    return {r, c};
+                });
+            }
+
+            // 递归消除流程
+            async processMatches(matches) {
+                // 1. 播放可爱的猫叫声 🐱
+                this.playMeowSound();
+
+                // 2. 增加分数
+                this.score += matches.length * CONFIG.baseScore;
+                this.updateUI();
+
+                // 3. 视觉消除 (添加.matched 类触发缩放动画)
+                for (let {r, c} of matches) {
+                    if (this.domGrid[r][c]) {
+                        this.domGrid[r][c].classList.add('matched');
+                        this.grid[r][c] = null; // 逻辑清空
+                    }
+                }
+                await new Promise(res => setTimeout(res, 300)); // 等待消除动画
+
+                // 3. 移除 DOM
+                for (let {r, c} of matches) {
+                    if (this.domGrid[r][c]) {
+                        this.domGrid[r][c].remove();
+                        this.domGrid[r][c] = null;
+                    }
+                }
+
+                // 4. 重力下落
+                await this.applyGravity();
+
+                // 5. 填充新块
+                await this.refillBoard();
+
+                // 6. 递归检查：是否有连带消除？
+                const newMatches = this.findMatches();
+                if (newMatches.length > 0) {
+                    await this.processMatches(newMatches);
+                } else {
+                    // 检查死锁 (无解情况) - 简单版可略过，这里重置状态
+                    this.isLocked = false;
+                }
+            }
+
+            // 重力下落算法
+            async applyGravity() {
+                let moved = false;
+                // 按列处理
+                for (let c = 0; c < CONFIG.cols; c++) {
+                    // 从下往上遍历
+                    for (let r = CONFIG.rows - 1; r >= 0; r--) {
+                        if (this.grid[r][c] === null) {
+                            // 寻找上方最近的非空块
+                            for (let k = r - 1; k >= 0; k--) {
+                                if (this.grid[k][c]!== null) {
+                                    // 移动数据
+                                    this.grid[r][c] = this.grid[k][c];
+                                    this.grid[k][c] = null;
+                                    // 移动 DOM
+                                    this.domGrid[r][c] = this.domGrid[k][c];
+                                    this.domGrid[k][c] = null;
+                                    
+                                    // 更新 DOM 位置
+                                    const tile = this.domGrid[r][c];
+                                    tile.dataset.r = r;
+                                    tile.style.top = `${r * CONFIG.tileSize}px`; // CSS transition 会处理下落动画
+                                    
+                                    moved = true;
+                                    break; // 找到一个填充后，继续处理当前 r (因为填充下来的可能还是空的?) 
+                                           // 不，找到一个填充到r后，r位置有东西了，外层循环r--继续处理上一行
+                                }
+                            }
+                        }
+                    }
+                }
+                if (moved) await new Promise(res => setTimeout(res, 400));
+            }
+
+            // 顶部填充新块
+            async refillBoard() {
+                for (let c = 0; c < CONFIG.cols; c++) {
+                    for (let r = 0; r < CONFIG.rows; r++) {
+                        if (this.grid[r][c] === null) {
+                            let type = Math.floor(Math.random() * CONFIG.types);
+                            this.createTile(r, c, type);
+                            
+                            // 动画技巧：先设为上方不可见位置
+                            const tile = this.domGrid[r][c];
+                            tile.style.top = `-${CONFIG.tileSize}px`;
+                            
+                            // 强制浏览器重排(Reflow)以应用初始位置
+                            tile.offsetHeight; 
+                            
+                            // 落下
+                            tile.style.top = `${r * CONFIG.tileSize}px`;
+                        }
+                    }
+                }
+                await new Promise(res => setTimeout(res, 400));
+            }
+
+            // --- 辅助功能 ---
+
+            startTimer() {
+                this.timerId = setInterval(() => {
+                    this.timeLeft--;
+                    this.updateUI();
+                    if (this.timeLeft <= 0) {
+                        this.endGame();
+                    }
+                }, 1000);
+            }
+
+            updateUI() {
+                this.scoreEl.innerText = this.score;
+                this.timerEl.innerText = this.timeLeft;
+            }
+
+            endGame() {
+                clearInterval(this.timerId);
+                this.isLocked = true;
+                this.finalScoreEl.innerText = this.score;
+                this.modalEl.style.display = 'flex';
+            }
+        }
+
+        // 启动游戏引擎
+        window.onload = () => {
+            window.gameEngine = new Match3Engine();
+        };
+
+    </script>
+</body>
+</html>
